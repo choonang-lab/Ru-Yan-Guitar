@@ -16,6 +16,8 @@
      SheetPlayer.config({...})     // tempo / track toggles without playing
      SheetPlayer.onState(cb)       // cb('ready'|'playing'|'stopped', sectionName)
      SheetPlayer.unmount()         // stop audio + clear the container
+     SheetPlayer.preload(base)     // fetch + decode the guitar samples (base = folder of A2.mp3 …)
+     mount opts: {embed, hash, samples: base, shapeFor: songChord => shapeName}
    ========================================================================== */
 (function(){
 "use strict";
@@ -131,22 +133,32 @@ function chordNotes(name){
   return iv.map(i=>root0+i);
 }
 
-/* ---------- Web Audio: acoustic guitar via Karplus-Strong ---------- */
-let ac, master, busIn;
+/* ---------- Web Audio engine ----------
+   Real recorded acoustic-guitar samples by default (when a sample pack loads), a Karplus-Strong
+   model as the fallback. Chords are voiced from the actual guitar shapes (chordShapeMidis: the
+   six strings, in guitar register), strummed string by string with human timing, and every
+   string damps its previous note when it's struck again — like a real guitar. */
+let ac, master, busIn, toneNodes=null;
 function audio(){
   if(ac) return;
   ac = new (window.AudioContext||window.webkitAudioContext)();
-  master = ac.createGain(); master.gain.value=0.7; master.connect(ac.destination);
-  const hp = ac.createBiquadFilter(); hp.type="highpass"; hp.frequency.value=75;
+  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-14; comp.knee.value=12; comp.ratio.value=3; comp.attack.value=0.004; comp.release.value=0.2;
+  master = ac.createGain(); master.gain.value=1.6; master.connect(comp); comp.connect(ac.destination);
+  const hp = ac.createBiquadFilter(); hp.type="highpass"; hp.frequency.value=70;
   const lp = ac.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=5400; lp.Q.value=0.5;
   const body = ac.createBiquadFilter(); body.type="peaking"; body.frequency.value=115; body.Q.value=1.0; body.gain.value=4.5;
   const dry = ac.createGain(); dry.gain.value=0.9;
-  const conv = ac.createConvolver(); conv.buffer = makeIR(1.7, 3.0);
+  const conv = ac.createConvolver(); conv.buffer = makeIR(1.6, 3.2);
   const wet = ac.createGain(); wet.gain.value=0.17;
   busIn = hp; hp.connect(lp); lp.connect(body);
   body.connect(dry).connect(master);
   body.connect(conv); conv.connect(wet).connect(master);
+  toneNodes={lp:lp,body:body,wet:wet};
+  applyTone();
 }
+/* recordings already carry the guitar body and a natural top end: don't boom or dull them */
+function applyTone(){ if(!toneNodes) return; const smp=GUITAR==="sample";
+  toneNodes.body.gain.value=smp?0:4.5; toneNodes.lp.frequency.value=smp?12000:5400; toneNodes.wet.gain.value=smp?0.11:0.17; }
 function makeIR(sec, decay){
   const sr=ac.sampleRate, len=Math.floor(sr*sec), b=ac.createBuffer(2,len,sr);
   for(let ch=0;ch<2;ch++){ const d=b.getChannelData(ch);
@@ -168,27 +180,23 @@ function ksBuffer(freq, muted){
     out[i]=cur; line[idx]=0.5*(cur+line[(idx+1)%N])*R; idx=(idx+1)%N; }
   _ks[key]=buf; return buf;
 }
-function ksPluck(freq,t,dur,gainv,muted){
-  const src=ac.createBufferSource(); src.buffer=ksBuffer(freq,muted);
-  src.detune.value=Math.random()*6-3;
-  const g=ac.createGain(), rel=Math.max(0.04,dur);
-  g.gain.setValueAtTime(0,t);
-  g.gain.linearRampToValueAtTime(gainv, t+0.004);
-  g.gain.setValueAtTime(gainv, t+Math.min(0.02,rel));
-  g.gain.exponentialRampToValueAtTime(0.0001, t+rel);
-  src.connect(g).connect(busIn); src.start(t); src.stop(t+rel+0.15);
-}
 
 /* ---------- sampled acoustic guitar ---------- */
 let GUITAR="synth";
-const SAMPLES={};
+const SAMPLES={}, ONSET={}, NORM={};
 const NOTE_SEMI={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
 function noteToMidi(name){ const m=name.match(/^([A-G])(s?)(-?\d)$/); if(!m) return null; return 12*(+m[3]+1)+NOTE_SEMI[m[1]]+(m[2]?1:0); }
 const midiFreq=m=>440*Math.pow(2,(m-69)/12);
 const SAMPLE_FILES=["E2","F2","G2","A2","B2","C3","D3","E3","F3","G3","A3","B3","C4","D4","E4","F4","G4","A4","C5","D5"];
+function decodeBuf(ab){ return new Promise((res,rej)=>{ const p=ac.decodeAudioData(ab,res,rej); if(p&&p.then) p.then(res,rej); }); }
+/* decode, then measure where the pluck actually starts (skip leading silence) and how loud it is */
 async function decodeInto(name, getBytes){
   const midi=noteToMidi(name); if(midi==null) return false;
-  try{ SAMPLES[midi]=await ac.decodeAudioData(await getBytes()); return true; }catch(e){ return false; }
+  try{ const buf=await decodeBuf(await getBytes()), d=buf.getChannelData(0); let pk=0;
+    for(let i=0;i<d.length;i++){ const x=d[i]<0?-d[i]:d[i]; if(x>pk) pk=x; }
+    let on=0; const th=pk*0.04; for(let i=0;i<d.length;i++){ if((d[i]<0?-d[i]:d[i])>th){ on=i; break; } }
+    SAMPLES[midi]=buf; ONSET[midi]=Math.max(0,on/buf.sampleRate-0.004); NORM[midi]=pk>0?Math.min(4,0.9/pk):1;
+    return true; }catch(e){ return false; }
 }
 async function loadSamplePack(baseUrl){
   audio(); let ok=0;
@@ -198,51 +206,88 @@ async function loadSamplePack(baseUrl){
     return ok;
   }
   await Promise.all(SAMPLE_FILES.map(async n=>{
-    for(const ext of ["mp3","ogg","wav"]){
-      try{ const r=await fetch(baseUrl+n+"."+ext); if(!r.ok) continue;
-        if(await decodeInto(n, ()=>r.arrayBuffer())){ ok++; break; } }catch(e){}
-    }
+    try{ const r=await fetch(baseUrl+n+".mp3"); if(r.ok && await decodeInto(n, ()=>r.arrayBuffer())) ok++; }catch(e){}
   }));
   return ok;
+}
+let samplesP=null;
+function preloadSamples(base){
+  if(samplesP) return samplesP;
+  audio();
+  samplesP=loadSamplePack(base).then(n=>{ if(n>=8){ GUITAR="sample"; applyTone(); const t=root&&$("#tone"); if(t) t.value="sample"; } return n; });
+  return samplesP;
 }
 function nearestSample(freq){
   const target=69+12*Math.log2(freq/440); let best=null,bd=1e9;
   for(const k in SAMPLES){ const d=Math.abs(k-target); if(d<bd){bd=d;best=+k;} }
   return best;
 }
-function samplePluck(freq,t,dur,gainv){
-  const near=nearestSample(freq); if(near==null) return ksPluck(freq,t,dur,gainv,false);
-  const src=ac.createBufferSource(); src.buffer=SAMPLES[near];
-  src.playbackRate.value=freq/midiFreq(near);
-  const g=ac.createGain(), rel=Math.max(0.05,dur);
-  g.gain.setValueAtTime(0,t);
-  g.gain.linearRampToValueAtTime(gainv, t+0.005);
-  g.gain.setValueAtTime(gainv, t+Math.min(0.03,rel));
-  g.gain.exponentialRampToValueAtTime(0.0001, t+rel);
-  src.connect(g).connect(busIn); src.start(t); src.stop(t+rel+0.2);
-}
-function pluck(freq,t,dur,gainv,muted){
-  if(GUITAR==="sample" && !muted && SAMPLES[nearestSample(freq)]) samplePluck(freq,t,dur,gainv);
-  else ksPluck(freq,t,dur,gainv,muted);
-}
 
-/* ---------- strumming (patterns from shared RUYAN_STRUM) ---------- */
-function guitarVoicing(name){
-  const b=chordNotes(name); if(!b.length) return [];
-  const r=b[0]; return [r-12].concat(b,[r+12]).sort((x,y)=>x-y);
+/* ---------- voices: one per guitar string (a new note damps the old one), plus the melody ---------- */
+const live=[], strVoice=[null,null,null,null,null,null]; let melVoice=null;
+function voice(freq,t,gainv,len,muted){
+  const d=ac.createGain(), env=ac.createGain(); let src, end;
+  const near=(GUITAR==="sample"&&!muted)?nearestSample(freq):null;
+  if(near!=null){
+    src=ac.createBufferSource(); src.buffer=SAMPLES[near]; const rate=freq/midiFreq(near); src.playbackRate.value=rate;
+    const off=ONSET[near]||0, g=gainv*(NORM[near]||1), avail=(src.buffer.duration-off)/rate;
+    end=t+Math.min(len,avail);
+    env.gain.setValueAtTime(0,t); env.gain.linearRampToValueAtTime(g,t+0.004);
+    if(len<avail){ env.gain.setValueAtTime(g,Math.max(t+0.005,end-Math.min(0.25,len*0.5))); env.gain.exponentialRampToValueAtTime(0.0001,end); }
+    src.connect(env).connect(d).connect(busIn); src.start(t,off); src.stop(end+0.03);
+  } else {
+    src=ac.createBufferSource(); src.buffer=ksBuffer(freq,muted); src.detune.value=Math.random()*6-3;
+    const rel=Math.max(0.04,len); end=t+rel;
+    env.gain.setValueAtTime(0,t); env.gain.linearRampToValueAtTime(gainv,t+0.004); env.gain.setValueAtTime(gainv,t+Math.min(0.02,rel)); env.gain.exponentialRampToValueAtTime(0.0001,end);
+    src.connect(env).connect(d).connect(busIn); src.start(t); src.stop(end+0.15);
+  }
+  const v={src:src,d:d,t0:t,end:end}; live.push(v);
+  if(live.length>240){ const now=ac.currentTime; for(let i=live.length-1;i>=0;i--) if(live[i].end<now-0.5) live.splice(i,1); }
+  return v;
 }
-function strumChord(name,t,dir,mute,spb,ring){
-  const v=guitarVoicing(name); if(!v.length) return;
-  const strings = dir==="D" ? v : v.slice(Math.max(0,v.length-4));
-  const order = dir==="D" ? strings : [...strings].reverse();
-  const stag = ring?0.06:(mute?0.012:0.018);
-  order.forEach((mn,k)=>{
-    const tt=t+k*stag, f=midiToFreq(mn);
-    if(mute)      pluck(f, tt, 0.14, 0.14, true);
-    else if(ring) pluck(f, tt, spb*3.0, 0.15, false);
-    else          pluck(f, tt, Math.min(spb*0.95,0.9), dir==="D"?0.16:0.11, false);
+function damp(v,t){ if(!v||v.end<=t) return; const at=Math.max(t,v.t0+0.003);
+  try{ v.d.gain.setValueAtTime(1,at); v.d.gain.linearRampToValueAtTime(0,at+0.03); }catch(e){} v.end=at+0.03; }
+function silenceAll(){ if(!ac) return; const now=ac.currentTime;
+  live.forEach(v=>{ try{ const g=v.d.gain; g.cancelScheduledValues(now); g.setValueAtTime(v.t0>now?0:1,now); g.linearRampToValueAtTime(0,now+0.03); }catch(e){} });
+  live.length=0; strVoice.fill(null); melVoice=null; }
+let _noise=null;
+function chick(t,g){   /* the fretting hand's percussive "chk": a short band of string noise */
+  if(!_noise){ const len=Math.floor(ac.sampleRate*0.05); _noise=ac.createBuffer(1,len,ac.sampleRate); const d=_noise.getChannelData(0); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
+  const s=ac.createBufferSource(); s.buffer=_noise; const bp=ac.createBiquadFilter(); bp.type="bandpass"; bp.frequency.value=1800+Math.random()*700; bp.Q.value=0.8;
+  const gn=ac.createGain(); gn.gain.value=g; s.connect(bp).connect(gn).connect(busIn); s.start(t); }
+
+/* ---------- strumming (patterns from shared RUYAN_STRUM, voicings from the shared chord shapes) ---------- */
+let SHAPE_FOR=null;   /* host may map a song chord to the shape the learner plays (starter vs barre) */
+function shapeName(name){ return SHAPE_FOR?(SHAPE_FOR(name)||name):name; }
+function guitarVoicing(name){   /* fallback for a chord with no shape: stacked triad in guitar register */
+  const b=chordNotes(name); if(!b.length) return [];
+  const r=b[0]; return [r-12].concat(b,[r+12]).sort((x,y)=>x-y).map((m,i)=>({s:i,m:m}));
+}
+function voicingFor(name){ const sm=window.chordShapeMidis?window.chordShapeMidis(shapeName(name)):null; return (sm&&sm.length)?sm:guitarVoicing(name); }
+const jit=()=>Math.random()-0.5;
+function strumChord(name,t,dir,mute,spb,ring,acc){
+  const v=voicingFor(name); if(!v.length) return;
+  const smp=GUITAR==="sample", up=dir!=="D";
+  const strs= up ? v.slice(Math.max(0,v.length-4)).reverse() : v.slice();   /* up-strokes catch the top strings, high to low */
+  const gap= ring?Math.min(0.09,spb/7):(mute?0.006:(up?0.008:0.011));
+  const vel=(acc==null?0.85:acc)*(up?0.72:1);
+  t+=jit()*0.008;
+  if(mute){   /* deadened strings: everything stops, one percussive chick */
+    strVoice.forEach((x,i)=>{ damp(x,t); strVoice[i]=null; });
+    chick(t,0.22*vel);
+    strs.forEach((n,k)=>{ voice(midiFreq(n.m),t+k*gap,0.05*vel,0.045,!smp); });
+    return;
+  }
+  if(!up){ const keep=new Set(strs.map(n=>n.s)); strVoice.forEach((x,i)=>{ if(x&&!keep.has(i)){ damp(x,t); strVoice[i]=null; } }); }
+  strs.forEach((n,k)=>{
+    const tt=t+k*gap+jit()*0.002;
+    damp(strVoice[n.s],tt);
+    const g=(ring?0.15:0.16)*vel*(0.92+Math.random()*0.16);
+    const len= smp ? (ring?spb*4.5:Math.min(3.2,spb*4)) : (ring?spb*3.0:Math.min(spb*0.95,0.9));
+    strVoice[n.s]=voice(midiFreq(n.m),tt,g,len,false);
   });
 }
+function playMelody(freq,t,dur){ damp(melVoice,t); const smp=GUITAR==="sample"; melVoice=voice(freq,t,smp?0.34:0.32,smp?dur+0.35:dur,false); }
 
 /* ---------- build flat index + render ---------- */
 let flat = [];
@@ -282,9 +327,9 @@ function render(song){
     wrap.appendChild(h);
     const cl=document.createElement("div"); cl.className="chordline";
     sec.chords.forEach(c=>{const s=document.createElement("span");s.className="chip";
-      const hasDia=(window.RUYAN_CHORDS&&window.RUYAN_CHORDS[c[0]]);
-      if(hasDia){ s.classList.add("chord-chip"); s.onclick=e=>{e.stopPropagation();showChordPop(c[0],s);}; }
-      s.textContent=`${c[0]}·${c[1]}`;cl.appendChild(s);});
+      const shp=shapeName(c[0]), hasDia=(window.RUYAN_CHORDS&&window.RUYAN_CHORDS[shp]);
+      if(hasDia){ s.classList.add("chord-chip"); s.onclick=e=>{e.stopPropagation();showChordPop(shp,s);}; }
+      s.textContent=`${shp}·${c[1]}`;cl.appendChild(s);});
     wrap.appendChild(cl);
     const sc=document.createElement("div"); sc.className="score";
     let beatAcc=0;
@@ -341,7 +386,7 @@ function play(song, fromSec, opts){
           const pos=base+s.p; if(pos>=total-0.01) return;
           const name = chordAt[Math.floor(pos+1e-6)] || lastName;
           if(!name) return;
-          events.push({t:secT+pos*spb, kind:"strum", name, dir:s.d, mute:s.m, ring:s.r});
+          events.push({t:secT+pos*spb, kind:"strum", name, dir:s.d, mute:s.m, ring:s.r, acc:(s.p%1===0?(s.p%2===0?1:0.9):0.74)});
         });
       }
     }
@@ -362,8 +407,8 @@ function play(song, fromSec, opts){
     const horizon=ac.currentTime+LOOK;
     while(idx<events.length && events[idx].t<horizon){
       const e=events[idx++];
-      if(e.kind==="note") pluck(midiToFreq(e.mid), e.t, e.dur, 0.32, false);
-      else strumChord(e.name, e.t, e.dir, e.mute, spb, e.ring);
+      if(e.kind==="note") playMelody(midiToFreq(e.mid), e.t, e.dur);
+      else strumChord(e.name, e.t, e.dir, e.mute, spb, e.ring, e.acc);
     }
   };
   tick();
@@ -397,6 +442,7 @@ function highlight(gi){
 }
 function stop(silent){
   if(state.sched){ clearInterval(state.sched); state.sched=null; }
+  silenceAll();
   state.timers.forEach(clearTimeout); state.timers=[]; state.playing=false;
   if(root){ root.querySelectorAll(".note.on").forEach(e=>e.classList.remove("on"));
             const pl=$("#play"), st=$("#stop"); if(pl)pl.disabled=false; if(st)st.disabled=true; }
@@ -440,6 +486,7 @@ function playScoped(o){
     opts.toSec=Math.max(from,to);
     $("#play").onclick=()=>playScoped(o);   // the player's own Play replays THIS scope, not the whole song
     $("#play").textContent="▶ Play section";
+    const cards=root.querySelectorAll("#book .sec"); if(cards[from]) cards[from].scrollIntoView({block:"start"});   // open on the section, not the top of the song
   }
   play(current, from, opts);
 }
@@ -449,18 +496,18 @@ function wire(){
   $("#play").onclick=()=>playScoped({});
   $("#stop").onclick=()=>stop();
   $("#bpm").oninput=e=>$("#bpmLabel").textContent=e.target.value;
-  const tone=$("#tone"); if(tone) tone.onchange=e=>{ GUITAR=e.target.value; };
+  const tone=$("#tone"); if(tone) tone.onchange=e=>{ GUITAR=e.target.value; applyTone(); };
   const loadsamp=$("#loadsamp"); if(loadsamp) loadsamp.onclick=async()=>{
     $("#sampstatus").textContent="loading…";
     const n=await loadSamplePack("samples/guitar/");
-    if(n){ GUITAR="sample"; $("#tone").value="sample"; $("#sampstatus").textContent=`✓ ${n} samples loaded — using sampled guitar`; }
+    if(n){ GUITAR="sample"; applyTone(); $("#tone").value="sample"; $("#sampstatus").textContent=`✓ ${n} samples loaded — using sampled guitar`; }
     else  $("#sampstatus").textContent="no samples in samples/guitar/ — download the free pack";
   };
   const picksamp=$("#picksamp"); if(picksamp) picksamp.onclick=()=>$("#sampfiles").click();
   const sampfiles=$("#sampfiles"); if(sampfiles) sampfiles.onchange=async e=>{
     audio(); let ok=0;
     for(const f of e.target.files){ if(await decodeInto(f.name.replace(/\.\w+$/,""), ()=>f.arrayBuffer())) ok++; }
-    if(ok){ GUITAR="sample"; $("#tone").value="sample"; $("#sampstatus").textContent=`✓ ${ok} samples loaded — using sampled guitar`; }
+    if(ok){ GUITAR="sample"; applyTone(); $("#tone").value="sample"; $("#sampstatus").textContent=`✓ ${ok} samples loaded — using sampled guitar`; }
     else $("#sampstatus").textContent="those files weren't recognised (need note-named files like A3.mp3)";
   };
   const reload=$("#reload"); if(reload) reload.onclick=()=>{
@@ -503,12 +550,14 @@ function mount(container, opts){
   if(root && root!==container) unmount();
   root=container; $=s=>root.querySelector(s);
   root.classList.add("sp"); embedMode=!!opts.embed; if(embedMode) root.classList.add("embed");
+  if(opts.shapeFor) SHAPE_FOR=opts.shapeFor;
   root.innerHTML=HTML;
   current=window.RUYAN_SONG;
   render(current);
   wire();
   attachChordpopClose();
   emit("ready", null);
+  if(opts.samples) preloadSamples(opts.samples);
   if(opts.hash) applyHashLaunch();
   return api;
 }
@@ -523,6 +572,12 @@ const api = {
   stop: ()=>stop(),
   config: applyConfig,
   onState: cb=>{ stateCb=cb; return api; },
+  preload: base=>preloadSamples(base),
+  shapeFor: fn=>{ SHAPE_FOR=fn; },
+  /* for verification only: what the engine is doing, and a level meter on the master bus */
+  debug: ()=>({ guitar:GUITAR, samples:Object.keys(SAMPLES).length, onset:Object.assign({},ONSET), norm:Object.assign({},NORM),
+    voicing:n=>voicingFor(n).map(x=>x.m), ctx:ac,
+    tap:()=>{ audio(); const an=ac.createAnalyser(); an.fftSize=2048; master.connect(an); return an; } }),
   unmount
 };
 window.SheetPlayer = api;

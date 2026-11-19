@@ -57,6 +57,20 @@ A.setShapeView('play');
 /* starter view has no barre shapes at all */
 const barre = n => !!(A.RUYAN_CHORDS[n] && A.RUYAN_CHORDS[n].barre);
 ok(A.FLAT.every(id => { const l = A.lessonById(id); return !(l.chords || l.sec) || A.lessonChords(l).every(c => !barre(c)); }), 'fresh start: no lesson shows a barre shape');
+/* music theory: every diagram is the chord it's named, root in the bass (F#m was F# major until v12) */
+{ const W = {}; new Function('window', SONGJS)(W);
+  const PC = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'], Q = { '': [0,4,7], 'm': [0,3,7], 'm7': [0,3,7,10], 'maj7': [0,4,7,11], '7': [0,4,7,10] };
+  Object.keys(W.RUYAN_CHORDS).forEach(n => {
+    const m = n.match(/^([A-G]#?)(.*)$/), r = PC.indexOf(m[1]), want = new Set(Q[m[2]].map(i => (r + i) % 12));
+    const v = W.chordShapeMidis(n), got = new Set(v.map(x => x.m % 12));
+    ok(v.length >= 4 && [...want].every(x => got.has(x)) && [...got].every(x => want.has(x)), n + ' diagram sounds exactly the notes of ' + n);
+    ok(v[0].m % 12 === r, n + ' has its root in the bass');
+    ok(v.every(x => x.m >= 40 && x.m <= 69), n + ' sits in guitar register (E2–A4)');
+  });
+  ok(W.chordShapeMidis('F#m').map(x => x.m).join() === '42,49,54,57,61,66', 'F#m is 244222 (F#2 C#3 F#3 A3 C#4 F#4)');
+}
+/* the band plays what the learner plays: starter shapes until the gym swaps a barre in */
+ok(A.playShape('F#m') === 'F#m7' && A.playShape('C#m') === 'C#m7' && A.playShape('F') === 'Fmaj7' && A.playShape('Bm') === 'Bm7' && A.playShape('A') === 'A', 'fresh: band uses starter shapes');
 /* coverage: lessons (excluding whole-song 9.x) cover every section */
 const cov = new Array(23).fill(false);
 A.FLAT.forEach(id => { const l = A.lessonById(id); if (!l.sec || /^9\./.test(id)) return; const r = A.secRange(l.sec); for (let i = r[0]; i <= r[1]; i++) cov[i] = true; });

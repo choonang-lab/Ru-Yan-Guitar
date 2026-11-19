@@ -187,7 +187,7 @@ const CHORD_SHAPES={
   'Am':{sub:'open',dots:[[2,2],[3,2],[4,1]],opens:[1,5],muted:[0]},
   'Bm7':{sub:'no barre',dots:[[1,2],[3,2],[5,2]],opens:[2,4],muted:[0]},
   'Bm':{sub:'barre · fr2',dots:[[2,4],[3,4],[4,3]],muted:[0],barre:{fret:2,from:1,to:5}},
-  'F#m':{sub:'barre · fr2',dots:[[1,4],[2,4],[3,3]],barre:{fret:2,from:0,to:5}},
+  'F#m':{sub:'barre · fr2',dots:[[1,4],[2,4]],barre:{fret:2,from:0,to:5}},   /* 244222 — G string stays on the barre (A = minor 3rd) */
   'C#m':{sub:'barre · fr4',dots:[[2,6],[3,6],[4,5]],muted:[0],barre:{fret:4,from:1,to:5}},
   'F':{sub:'barre · fr1',dots:[[1,3],[2,3],[3,2]],barre:{fret:1,from:0,to:5}},
   'C':{sub:'bridge (C key)',dots:[[1,3],[2,2],[4,1]],opens:[3,5],muted:[0]},
@@ -215,7 +215,18 @@ function chordSVG(dots,opens,muted,barre){
  (dots||[]).forEach(d=>s+='<circle class="cd-dot" cx="'+(padX+gw*d[0])+'" cy="'+(padTop+fh*(rel(d[1])-0.5))+'" r="5.5"/>');
  return s+'</svg>';
 }
+/* The pitches a shape actually sounds, string by string, low E first (standard MIDI: E2 = 40).
+   Muted strings are skipped; a dot overrides the barre on its string. */
+const OPEN_STRINGS=[40,45,50,55,59,64];
+function chordShapeMidis(name){ const c=CHORD_SHAPES[name]; if(!c) return null; const out=[];
+ for(let st=0;st<6;st++){ if((c.muted||[]).indexOf(st)>=0) continue;
+  const dots=(c.dots||[]).filter(d=>d[0]===st).map(d=>d[1]); let fret=null;
+  if(dots.length) fret=Math.max.apply(null,dots);
+  else if(c.barre&&st>=c.barre.from&&st<=c.barre.to) fret=c.barre.fret;
+  else if((c.opens||[]).indexOf(st)>=0) fret=0;
+  if(fret!=null) out.push({s:st,m:OPEN_STRINGS[st]+fret}); }
+ return out; }
 function chordDiagramSVG(name){ const c=CHORD_SHAPES[name]; return c?chordSVG(c.dots,c.opens||[],c.muted||[],c.barre):''; }
 
 /* expose for both apps (classic-script global + explicit handle) */
-if (typeof window !== 'undefined'){ window.RUYAN_SONG = SONG; window.RUYAN_STRUM = STRUM; window.RUYAN_CHORDS = CHORD_SHAPES; window.chordDiagramSVG = chordDiagramSVG; }
+if (typeof window !== 'undefined'){ window.RUYAN_SONG = SONG; window.RUYAN_STRUM = STRUM; window.RUYAN_CHORDS = CHORD_SHAPES; window.chordDiagramSVG = chordDiagramSVG; window.chordShapeMidis = chordShapeMidis; }

@@ -37,3 +37,14 @@ three logged days in a row at full strings swaps that barre into the song (`play
 with `bpm:[start,goal]` have a tempo ladder up to 76 (the tab's tempo); their first standard is
 ticked by "Clean twice at 76". Today = a 10-minute session (2 gym / 6 lesson / 2 play from the
 top); "play from the top" = the longest run of started sections from the intro (`learntUpTo`).
+
+## Sound (v12)
+The band uses **recorded acoustic guitar**: 20 single-note samples in `samples/guitar/`
+(University of Iowa EMS via tonejs-instruments, **CC BY 3.0 — keep the credit** in Reference and
+`samples/guitar/CREDITS.txt`). `ensureSamples()` starts the fetch when the learner opens a lesson,
+a session or the Play tab; the player falls back to its synth until they decode. The engine
+(canonical `player.js`) voices chords from the real shapes via `chordShapeMidis` and the host's
+`shapeFor: playShape`, so the band plays the learner's starter/barre shape; each string damps its
+previous note; the samples' ~45 ms of leading silence is trimmed per note. `SheetPlayer.debug()`
+exposes engine state and `tap()` (an analyser on the master bus) for verification. The harness
+checks every chord diagram against music theory — F#m was F# major until v12.

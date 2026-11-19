@@ -383,7 +383,7 @@ window.__getTheme=function(){return p;};})();
 <body>
 <div class="topbar">
 <header class="site-header"><div class="header-inner">
-  <div class="logo"><span class="logo-zh">如烟</span><span class="logo-en">Mastery Path</span><span class="logo-v" title="build">v11</span></div>
+  <div class="logo"><span class="logo-zh">如烟</span><span class="logo-en">Mastery Path</span><span class="logo-v" title="build">v12</span></div>
   <button class="icon-btn" id="menuBtn" aria-label="More options" aria-haspopup="menu" aria-expanded="false" onclick="toggleMenu()"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"></circle><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"></circle></svg></button>
   <input type="file" id="imp" accept="application/json" style="display:none" onchange="doImport(event)">
 </div></header>
@@ -414,8 +414,8 @@ window.__getTheme=function(){return p;};})();
 <button class="metro-pill" id="metroPill" onclick="Metro.openPanel(true)" aria-label="Metronome running — open"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg><span id="metroPillV">76</span> bpm</button>
 <div class="player-modal" id="playerModal" role="dialog" aria-label="Play along"><div class="player-head"><button class="icon-btn" onclick="closePlayer()" aria-label="Close player"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button><span class="ph-title"><b id="playerTitle">Play along</b><span id="playerSub"></span></span></div><div id="playerBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="ruyan-song.js?v=11"></script>
-<script src="player.js?v=11"></script>
+<script src="ruyan-song.js?v=12"></script>
+<script src="player.js?v=12"></script>
 <script>
 /* ===================== THE PATH — song first, barres alongside =====================
    Lesson ids are the progress keys: never change or reuse one. Lessons carried over from the
@@ -522,7 +522,7 @@ const STAGES=[
 const FLAT=[];STAGES.forEach(m=>m.lessons.forEach(l=>FLAT.push(l.id)));
 /* The barre gym runs alongside the path. `of` = strings that must ring. */
 const GYM=[
- {c:'F#m',of:6,tip:'Index flat across all six strings at fret 2; ring and pinky on the A and D strings at fret 4, middle on G at fret 3.'},
+ {c:'F#m',of:6,tip:'Index flat across all six strings at fret 2; ring and pinky on the A and D strings at fret 4. The G string stays on the barre — that’s what makes it minor.'},
  {c:'Bm',of:5,tip:'Index across five strings at fret 2 (low E muted); middle on B at fret 3, ring and pinky on D and G at fret 4.'},
  {c:'C#m',of:5,tip:'The Bm shape slid up to fret 4. Low E muted.'},
  {c:'F',of:6,tip:'Index across all six at fret 1 — the hardest one. Get the top four strings ringing first, then add the bass.'}
@@ -619,11 +619,15 @@ function topRange(){const e=learntUpTo();return {to:Math.max(0,e),none:e<0};}
 function topLabel(){const r=topRange();return r.none?'the intro':secLabel(0)+(r.to>0?' → '+secLabel(r.to):'');}
 function topTempo(){const e=learntUpTo();let t=null;FLAT.forEach(id=>{const l=lessonById(id);if(!l.bpm||!l.sec||/^9\./.test(id)||!started(l))return;if(secRange(l.sec)[0]<=e){const v=tempoOf(l);t=t==null?v:Math.min(t,v);}});return t||60;}
 
+/* ---- the recorded guitar: fetched + decoded once, as soon as the learner heads for something playable ---- */
+const SAMPLE_BASE='samples/guitar/';
+let samplesAsked=false;
+function ensureSamples(){if(samplesAsked||!window.SheetPlayer||!SheetPlayer.preload)return;samplesAsked=true;try{SheetPlayer.preload(SAMPLE_BASE);}catch(e){}}
 /* ---- the band (SheetPlayer mounted inline — a click here is a real gesture, so audio starts) ---- */
 function anyOverlay(){return ['detail','sess','playerModal'].some(i=>document.getElementById(i).classList.contains('open'));}
 function openPlayer(opts,title,sub){document.getElementById('playerTitle').textContent=title;document.getElementById('playerSub').textContent=sub||'';
  document.getElementById('playerModal').classList.add('open');document.body.style.overflow='hidden';
- SheetPlayer.mount(document.getElementById('playerBody'),{embed:true});SheetPlayer.play(Object.assign({autoplay:1},opts));}
+ SheetPlayer.mount(document.getElementById('playerBody'),{embed:true,samples:SAMPLE_BASE,shapeFor:playShape});SheetPlayer.play(Object.assign({autoplay:1},opts));}
 function closePlayer(){document.getElementById('playerModal').classList.remove('open');if(window.SheetPlayer)SheetPlayer.unmount();if(!anyOverlay())document.body.style.overflow='';}
 function playAlong(id){const l=lessonById(id);if(l.bpm&&M.tempo[id]==null)M.tempo[id]=l.bpm[0];markDay();
  if(l.sec){const r=secRange(l.sec),L=RUYAN_SONG.sections,bpm=l.bpm?tempoOf(l):SONG_BPM;
@@ -740,7 +744,7 @@ function testOut(n){const m=STAGES.find(x=>x.n===n);if(!confirm('Already playing
  markDay();showToast('Stage '+n+' done');render();}
 
 /* ---- Play: the band, the gym, the metronome ---- */
-function renderPlay(){
+function renderPlay(){ensureSamples();
  let h='<div class="page-head"><h1 class="display">Play</h1></div><p class="page-sub">The band, the barre gym and the metronome — for warm-ups and free play.</p>';
  h+='<button class="cta" onclick="playWhole()">'+ico('play')+'Play the whole song with the band</button>';
  h+='<button class="cta-sec" onclick="playTop()">Play from the top — '+topLabel()+'</button>';
@@ -808,7 +812,8 @@ function renderRef(){
  '<section class="card"><div class="card-eyebrow"><span>Starter shapes</span><span>no barres</span></div><div class="chord-grid">'+starter.map(chordBox).join('')+'</div><p class="card-foot">The whole song with these. Bm7, F#m7, C#m7 and Fmaj7 stand in for the barre chords — same chords, a shade softer.</p></section>'+
  '<section class="card"><div class="card-eyebrow"><span>Full barres</span><span>from the gym</span></div><div class="chord-grid">'+barres.map(chordBox).join('')+'</div></section>'+
  '<section class="card"><div class="card-eyebrow"><span>Road map</span><span>A → C → A</span></div>'+road.map(r=>{const ch=r.p?chordsWhere(r.p):[];return '<div class="road-row"><span class="road-tag '+r.c+'">'+r.t+'</span><span class="road-body">'+r.d+(ch.length?' <b>'+ch.join(' · ')+'</b>':'')+'</span></div>';}).join('')+'</section>'+
- '<section class="card"><div class="card-eyebrow"><span>Strum patterns</span><span>one bar</span></div>'+['muted','ballad','soft','chop','ring'].map(pn=>{const i=STRUM_INFO[pn];return '<div class="strum-item"><div class="strum-hd"><b>'+i.label+'</b> <span>'+i.use+'</span></div>'+strumStrip(pn)+'</div>';}).join('')+'<p class="card-foot">↓ down · ↑ up · × muted chick · numbers are beats</p></section>';}
+ '<section class="card"><div class="card-eyebrow"><span>Strum patterns</span><span>one bar</span></div>'+['muted','ballad','soft','chop','ring'].map(pn=>{const i=STRUM_INFO[pn];return '<div class="strum-item"><div class="strum-hd"><b>'+i.label+'</b> <span>'+i.use+'</span></div>'+strumStrip(pn)+'</div>';}).join('')+'<p class="card-foot">↓ down · ↑ up · × muted chick · numbers are beats</p></section>'+
+ '<p class="card-foot" style="margin-top:16px">Guitar sound: acoustic guitar samples recorded by the University of Iowa Electronic Music Studios, via tonejs-instruments (Nicholaus Brosowsky) — CC BY 3.0.</p>';}
 
 /* ===================== LESSON SCREEN ===================== */
 const ACCO={};
@@ -844,7 +849,7 @@ function footHTML(l,s){
  const ready=l.stds.every((_,i)=>s.stds[i])&&(!l.cp||s.recorded);
  return '<button class="master-btn '+(ready?'ready':'notready')+'"'+(ready?' onclick="markMastered()"':' aria-disabled="true"')+'>'+(l.cp?'Pass the final take':'Mark mastered')+'</button>'+(ready?'':'<div class="gate-hint">'+(l.cp&&!s.recorded?'Tick the recording and every standard to finish.':'Tick every standard to unlock this.')+'</div>');}
 let curId=null;
-function openLesson(id,keep){const det=document.getElementById('detail');const sc=keep?det.scrollTop:0;
+function openLesson(id,keep){ensureSamples();const det=document.getElementById('detail');const sc=keep?det.scrollTop:0;
  if(!keep&&statusOf(id)==='locked')return;
  curId=id;const l=lessonById(id),s=st(id),m=stageOf(id);
  document.getElementById('dCrumb').textContent='Stage '+m.n+' · '+(l.cp?'Final take':'Lesson '+lessonNo(id));
@@ -886,7 +891,7 @@ function deleteLog(i){if(!confirm('Delete this session log?'))return;st(curId).l
 let SES=null,sesTick=null;
 const SES_STEPS={gym:{t:'Barre gym',sec:120},lesson:{t:'',sec:360},top:{t:'Play from the top',sec:120}};
 function stepTitle(k){return k==='lesson'?lessonById(SES.id).t:SES_STEPS[k].t;}
-function startSession(only){const id=nextLessonId();const steps=only==='top'?['top']:['gym'].concat(id?['lesson']:[],['top']);
+function startSession(only){ensureSamples();const id=nextLessonId();const steps=only==='top'?['top']:['gym'].concat(id?['lesson']:[],['top']);
  SES={steps:steps,i:0,id:id};document.getElementById('sess').classList.add('open');document.getElementById('scrim').classList.add('open');document.body.style.overflow='hidden';
  renderSession();startTimer();}
 function startTimer(){clearInterval(sesTick);SES.t0=Date.now();paintTimer();sesTick=setInterval(paintTimer,1000);}
