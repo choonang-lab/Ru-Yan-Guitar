@@ -167,5 +167,12 @@ ok(/Play from the top/.test(H.el('sBody').innerHTML), '2-minute session opens st
 const done = boot(); done.FLAT.forEach(id => done.masterLesson(id));
 ok(done.nextLessonId() === null && /You can play/.test(done.renderToday()), 'all done → finished Today screen');
 
+/* iPhone: the band must play with the ring/silent switch on (fixed v13) */
+const PJ = require('fs').readFileSync(require('path').join(__dirname, 'player.js'), 'utf8');
+ok(/audioSession\.type="playback"/.test(PJ), 'player asks iOS for playback audio (ignores the silent switch)');
+ok(/silentLoop\(\)/.test(PJ) && /audio\/wav/.test(PJ), 'player has the silent-loop fallback for older iPhones');
+ok(/playbackSession\(\); silentLoop\(\);/.test(PJ), 'every Play re-applies the iPhone audio unlock');
+ok(/visibilitychange/.test(PJ), 'player resumes audio on return from the background');
+
 console.log((fail ? 'FAILED ' : 'ALL GREEN ') + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

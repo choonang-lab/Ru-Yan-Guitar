@@ -48,3 +48,8 @@ a session or the Play tab; the player falls back to its synth until they decode.
 previous note; the samples' ~45 ms of leading silence is trimmed per note. `SheetPlayer.debug()`
 exposes engine state and `tap()` (an analyser on the master bus) for verification. The harness
 checks every chord diagram against music theory — F#m was F# major until v12.
+
+## iPhone audio (v13)
+Web Audio on iPhone follows the ring/silent switch. `player.js` sets `navigator.audioSession.type =
+'playback'` (with a silent looping `<audio>` fallback for older iOS) on every Play, and resumes the
+context on return from the background. The harness checks for all three. Guitar Trainer has the same fix.

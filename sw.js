@@ -1,4 +1,4 @@
-const CACHE = 'ruyan-v12';
+const CACHE = 'ruyan-v13';
 
 // On install — activate immediately
 self.addEventListener('install', () => self.skipWaiting());

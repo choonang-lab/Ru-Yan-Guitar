@@ -139,8 +139,24 @@ function chordNotes(name){
    six strings, in guitar register), strummed string by string with human timing, and every
    string damps its previous note when it's struck again — like a real guitar. */
 let ac, master, busIn, toneNodes=null;
+/* iPhone: Web Audio follows the ring/silent switch unless the page says it is playback audio.
+   Older iOS (no navigator.audioSession): a silent looping <audio>, started in the tap, does the same. */
+function playbackSession(){ try{ if(navigator.audioSession && navigator.audioSession.type!=="playback") navigator.audioSession.type="playback"; }catch(e){} }
+let silentEl=null;
+function silentLoop(){
+  if(silentEl || navigator.audioSession || typeof Audio==="undefined") return;
+  const n=4000, b=new ArrayBuffer(44+n), v=new DataView(b), w=(o,t)=>{ for(let i=0;i<t.length;i++) v.setUint8(o+i,t.charCodeAt(i)); };
+  w(0,"RIFF"); v.setUint32(4,36+n,true); w(8,"WAVE"); w(12,"fmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true); v.setUint16(34,8,true); w(36,"data"); v.setUint32(40,n,true);
+  for(let i=0;i<n;i++) v.setUint8(44+i,128);
+  silentEl=new Audio(URL.createObjectURL(new Blob([b],{type:"audio/wav"}))); silentEl.loop=true; silentEl.setAttribute("playsinline","");
+  const p=silentEl.play(); if(p&&p.catch) p.catch(()=>{});
+}
+/* back from the background: iOS may have interrupted the audio */
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && ac && ac.state!=="running"){ try{ ac.resume(); }catch(e){} } });
 function audio(){
   if(ac) return;
+  playbackSession();
   ac = new (window.AudioContext||window.webkitAudioContext)();
   const comp=ac.createDynamicsCompressor(); comp.threshold.value=-14; comp.knee.value=12; comp.ratio.value=3; comp.attack.value=0.004; comp.release.value=0.2;
   master = ac.createGain(); master.gain.value=1.6; master.connect(comp); comp.connect(ac.destination);
@@ -359,7 +375,7 @@ function flatIndexAt(si, beatAcc){
 let state={playing:false, timers:[]};
 function play(song, fromSec, opts){
   opts=opts||{};
-  audio(); ac.resume(); stop(true);
+  audio(); playbackSession(); silentLoop(); if(ac.state!=="running") ac.resume(); stop(true);
   state.playing=true; $("#play").disabled=true; $("#stop").disabled=false;
   const bpm=+$("#bpm").value, spb=60/bpm;
   const t0=ac.currentTime+0.15;
